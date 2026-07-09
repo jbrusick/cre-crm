@@ -564,12 +564,16 @@ function openModal(entityKey, id = null) {
     }
     if (f.type === "ref") {
       const opts = state[f.ref] || [];
+      const currentDisplay = value ? lookup(f.ref, value) : "";
+      const listId = `dl_${entityKey}_${f.key}`;
       return `<div${wrapAttrs}>
-        <label class="block text-xs font-medium text-slate-600 mb-1">${f.label}</label>
-        <select name="${f.key}" class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-amber-400 focus:border-amber-400">
-          <option value="">— None —</option>
-          ${opts.map(o => `<option value="${o.id}" ${value === o.id ? "selected" : ""}>${escapeHtml(ENTITIES[f.ref].display(o))}</option>`).join("")}
-        </select>
+        <label class="block text-xs font-medium text-slate-600 mb-1">${f.label}${f.required ? " *" : ""}</label>
+        <input type="text" name="${f.key}" list="${listId}" value="${escapeHtml(currentDisplay === "—" ? "" : currentDisplay)}"
+          placeholder="Type to search, or type a new name to create it" ${f.required ? "required" : ""}
+          class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-amber-400 focus:border-amber-400" />
+        <datalist id="${listId}">
+          ${opts.map(o => `<option value="${escapeHtml(ENTITIES[f.ref].display(o))}">`).join("")}
+        </datalist>
       </div>`;
     }
     return `<div${wrapAttrs}>
@@ -611,18 +615,61 @@ function closeModal() {
   editingId = null;
 }
 
+// Resolves a typed combobox value to an existing record's id, or creates a
+// new record on the fly if no match exists (this is what makes the ref
+// fields "type to add new" instead of being locked to a preloaded list).
+async function resolveRef(entityRef, text, contextData) {
+  const match = state[entityRef].find(o => ENTITIES[entityRef].display(o).toLowerCase().trim() === text.toLowerCase().trim());
+  if (match) return match.id;
+
+  let insertPayload;
+  if (entityRef === "companies") {
+    insertPayload = { name: text, company_type: "other" };
+  } else if (entityRef === "properties") {
+    insertPayload = { name: text, property_type: "industrial" };
+  } else if (entityRef === "units") {
+    insertPayload = { unit_name: text, property_id: (contextData && contextData.property_id) || null };
+  } else if (entityRef === "contacts") {
+    const parts = text.split(/\s+/);
+    insertPayload = { first_name: parts[0], last_name: parts.slice(1).join(" ") || null };
+  } else if (entityRef === "deals") {
+    insertPayload = { name: text };
+  } else {
+    insertPayload = { name: text };
+  }
+
+  const { data: created, error } = await sb.from(ENTITIES[entityRef].table).insert(insertPayload).select().single();
+  if (error) throw error;
+  state[entityRef].push(created);
+  return created.id;
+}
+
 async function handleSubmit(e) {
   e.preventDefault();
   const cfg = ENTITIES[editingEntity];
   const formData = new FormData(e.target);
   const data = {};
+  const refFields = cfg.fields.filter(f => f.type === "ref");
+
   cfg.fields.forEach(f => {
+    if (f.type === "ref") return; // resolved below, in field order
     let val = formData.get(f.key);
     if (val === "") val = null;
     if (f.type === "number" && val !== null) val = Number(val);
-    if (f.type === "ref" && val === "") val = null;
     data[f.key] = val;
   });
+
+  try {
+    for (const f of refFields) {
+      const text = (formData.get(f.key) || "").trim();
+      data[f.key] = text ? await resolveRef(f.ref, text, data) : null;
+    }
+  } catch (err) {
+    alert("Error resolving related record: " + err.message);
+    console.error(err);
+    return;
+  }
+
   data.updated_at = new Date().toISOString();
 
   try {
