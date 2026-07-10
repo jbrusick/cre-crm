@@ -11,6 +11,8 @@
 <script src="https://cdn.tailwindcss.com"></script>
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
 <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
 <style>
   body { font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; }
   .kanban-col::-webkit-scrollbar { width: 6px; }
@@ -41,7 +43,19 @@
           <div class="text-[11px] text-slate-400">Industrial &amp; Multifamily</div>
         </div>
       </div>
-      <div id="sync-badge" class="text-xs text-amber-400 font-medium">Connecting…</div>
+      <div class="flex items-center gap-4">
+        <div class="relative">
+          <input id="global-search" type="text" placeholder="Search everything…" oninput="handleGlobalSearch(event)" autocomplete="off"
+            class="bg-white/10 text-white placeholder-slate-400 text-sm rounded-lg pl-8 pr-3 py-1.5 w-64 focus:outline-none focus:ring-2 focus:ring-amber-400" />
+          <svg class="w-4 h-4 absolute left-2.5 top-2 text-slate-400" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="7"/><path d="M21 21l-4.3-4.3"/></svg>
+          <div id="search-results" class="hidden absolute mt-1 right-0 w-96 bg-white rounded-xl shadow-2xl border border-slate-200 max-h-96 overflow-y-auto z-50"></div>
+        </div>
+        <div id="sync-badge" class="text-xs text-amber-400 font-medium whitespace-nowrap">Connecting…</div>
+        <div id="auth-status" class="hidden items-center gap-2 whitespace-nowrap">
+          <span id="user-email-badge" class="text-xs text-slate-400"></span>
+          <button onclick="handleLogout()" class="text-xs font-medium text-slate-300 hover:text-white border border-white/20 rounded-lg px-2.5 py-1">Log out</button>
+        </div>
+      </div>
     </div>
     <nav id="nav" class="px-4 flex items-center gap-1 overflow-x-auto"></nav>
   </header>
@@ -50,6 +64,7 @@
   <div class="bg-white border-b border-slate-200 px-7 py-4 flex items-center justify-between">
     <h1 id="page-title" class="text-xl font-semibold text-slate-900 tracking-tight">Dashboard</h1>
     <div class="flex items-center gap-2">
+      <button id="export-btn" class="hidden bg-white border border-slate-300 hover:border-slate-400 text-slate-700 text-sm font-medium px-4 py-2 rounded-lg">Export</button>
       <button id="import-btn" class="hidden bg-white border border-slate-300 hover:border-slate-400 text-slate-700 text-sm font-medium px-4 py-2 rounded-lg">Import Excel/CSV</button>
       <button id="add-btn" class="hidden bg-amber-500 hover:bg-amber-600 text-white text-sm font-semibold px-4 py-2 rounded-lg shadow-sm shadow-amber-500/30">+ Add</button>
     </div>
@@ -59,6 +74,35 @@
   <main class="flex-1 min-w-0">
     <div id="content" class="p-7"></div>
   </main>
+</div>
+
+<!-- Auth gate (login / sign up) -->
+<div id="auth-screen" class="hidden fixed inset-0 bg-[#0b0f19] flex items-center justify-center p-4 z-50">
+  <div class="bg-white rounded-2xl shadow-2xl w-full max-w-sm p-6">
+    <div class="flex items-center gap-2 mb-1">
+      <svg width="22" height="22" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
+        <path d="M3 21V9L9 5V21M9 21V11L15 7V21M15 21V13L21 10V21M3 21H21" stroke="#f59e0b" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+      </svg>
+      <div class="text-lg font-bold text-slate-900 tracking-tight">CRE CRM</div>
+    </div>
+    <p id="auth-subtitle" class="text-sm text-slate-500 mb-4">Sign in to your account</p>
+    <form id="auth-form" class="space-y-3">
+      <div>
+        <label class="block text-xs font-medium text-slate-600 mb-1">Email</label>
+        <input id="auth-email" type="email" required class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-amber-400" />
+      </div>
+      <div>
+        <label class="block text-xs font-medium text-slate-600 mb-1">Password</label>
+        <input id="auth-password" type="password" required minlength="6" class="w-full border border-slate-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-amber-400" />
+      </div>
+      <div id="auth-error" class="text-xs min-h-[1rem]"></div>
+      <button id="auth-submit-btn" type="submit" class="w-full bg-amber-500 hover:bg-amber-600 text-white text-sm font-semibold px-4 py-2.5 rounded-lg">Sign In</button>
+    </form>
+    <div class="text-center mt-4 text-xs text-slate-500">
+      <span id="auth-toggle-prompt">Don't have an account?</span>
+      <button type="button" onclick="toggleAuthMode()" id="auth-toggle-btn" class="text-amber-600 font-semibold hover:underline ml-1">Create one</button>
+    </div>
+  </div>
 </div>
 
 <input type="file" id="import-file-input" accept=".xlsx,.xls,.csv" class="hidden" onchange="handleImportFile(event)" />
@@ -71,6 +115,7 @@
       <button onclick="closeModal()" class="text-slate-400 hover:text-slate-700 text-xl leading-none">&times;</button>
     </div>
     <form id="modal-form" class="p-5 space-y-3"></form>
+    <div id="modal-extra" class="px-5 pb-5 space-y-4"></div>
   </div>
 </div>
 
@@ -105,6 +150,9 @@ const ICONS = {
   deals: '<path d="M3 17l6-6 4 4 8-8"/><path d="M15 6h6v6"/>',
   commissions: '<circle cx="12" cy="12" r="9"/><path d="M12 7v10M15 9.5c0-1.4-1.3-2.5-3-2.5s-3 1-3 2.3c0 3 6 1.4 6 4.4 0 1.4-1.3 2.5-3 2.5s-3-1-3-2.5"/>',
   tasks: '<rect x="4" y="4" width="16" height="16" rx="2"/><path d="M8.5 12.5l2.5 2.5 4.5-5"/>',
+  comps: '<path d="M4 19h16M7 19V9l4-3 4 3v10M7 19H4V13l3-2M17 19h3v-8l-3-2"/>',
+  map: '<path d="M9 4l6 2 6-2v14l-6 2-6-2-6 2V6l6-2zM9 4v14M15 6v14"/>',
+  reports: '<path d="M4 19V5M4 19h16M8 19v-6M13 19v-9M18 19v-4"/>',
 };
 function iconSvg(key, cls) {
   return `<svg class="${cls}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">${ICONS[key] || ""}</svg>`;
@@ -171,10 +219,10 @@ const ENTITIES = {
       { key: "total_sqft", label: "Total SqFt", type: "number" },
       { key: "year_built", label: "Year Built", type: "number" },
       { key: "zoning", label: "Zoning", type: "text" },
-      { key: "rail_served", label: "Rail Served", type: "select", options: ["no","yes"], showIf: "industrial" },
-      { key: "unit_count", label: "# of Units", type: "number", showIf: "multifamily" },
-      { key: "occupancy_pct", label: "Occupancy (%)", type: "number", showIf: "multifamily" },
-      { key: "avg_rent", label: "Avg Rent / Unit ($)", type: "number", showIf: "multifamily" },
+      { key: "rail_served", label: "Rail Served", type: "select", options: ["no","yes"], showIf: "industrial", showIfField: "property_type" },
+      { key: "unit_count", label: "# of Units", type: "number", showIf: "multifamily", showIfField: "property_type" },
+      { key: "occupancy_pct", label: "Occupancy (%)", type: "number", showIf: "multifamily", showIfField: "property_type" },
+      { key: "avg_rent", label: "Avg Rent / Unit ($)", type: "number", showIf: "multifamily", showIfField: "property_type" },
       { key: "owner_company_id", label: "Owner Company", type: "ref", ref: "companies" },
       { key: "notes", label: "Notes", type: "textarea" },
     ],
@@ -228,6 +276,8 @@ const ENTITIES = {
       { key: "probability", label: "Probability (%)", type: "number" },
       { key: "expected_close_date", label: "Expected Close", type: "date" },
       { key: "actual_close_date", label: "Actual Close", type: "date" },
+      { key: "lease_start_date", label: "Lease Start", type: "date", showIf: "lease", showIfField: "deal_type" },
+      { key: "lease_end_date", label: "Lease End (renewal alert)", type: "date", showIf: "lease", showIfField: "deal_type" },
       { key: "notes", label: "Notes", type: "textarea" },
     ],
     columns: [
@@ -236,6 +286,31 @@ const ENTITIES = {
       { key: "stage", label: "Stage", fn: r => badge(r.stage, STAGE_COLORS) },
       { key: "deal_value", label: "Value", fn: r => fmtMoney(r.deal_value) },
       { key: "expected_close_date", label: "Expected Close" },
+    ]
+  },
+  comps: {
+    label: "Comps", table: "comps", icon: "🔍",
+    display: r => r.property_name,
+    fields: [
+      { key: "property_name", label: "Property Name", type: "text", required: true },
+      { key: "comp_type", label: "Comp Type", type: "select", options: ["lease","sale"] },
+      { key: "property_type", label: "Property Type", type: "select", options: ["industrial","multifamily","office","retail","land","mixed_use","other"] },
+      { key: "address", label: "Address", type: "text" },
+      { key: "city", label: "City", type: "text" },
+      { key: "state", label: "State", type: "text" },
+      { key: "sqft", label: "SqFt", type: "number" },
+      { key: "rate_or_price", label: "Rate / Price", type: "number" },
+      { key: "transaction_date", label: "Transaction Date", type: "date" },
+      { key: "tenant_or_buyer", label: "Tenant / Buyer", type: "text" },
+      { key: "notes", label: "Notes", type: "textarea" },
+    ],
+    columns: [
+      { key: "property_name", label: "Property" },
+      { key: "comp_type", label: "Type", fn: r => badge(r.comp_type, DEAL_TYPE_COLORS) },
+      { key: "city", label: "City" },
+      { key: "sqft", label: "SqFt" },
+      { key: "rate_or_price", label: "Rate/Price", fn: r => fmtMoney(r.rate_or_price) },
+      { key: "transaction_date", label: "Date" },
     ]
   },
   commissions: {
@@ -288,17 +363,24 @@ const STAGE_LABELS = {
 };
 
 let sb = null;
-let state = { companies: [], contacts: [], properties: [], units: [], deals: [], commissions: [], tasks: [] };
+let state = { companies: [], contacts: [], properties: [], units: [], deals: [], commissions: [], tasks: [], comps: [] };
 let currentTab = "dashboard";
 let editingEntity = null;
 let editingId = null;
+let currentUser = null;
+let authMode = "signin"; // "signin" | "signup"
 
 /* ============================================================
    INIT
    ============================================================ */
 function buildNav() {
   const nav = document.getElementById("nav");
-  const items = [{ key: "dashboard", label: "Dashboard" }, ...Object.entries(ENTITIES).map(([key, cfg]) => ({ key, label: cfg.label }))];
+  const items = [
+    { key: "dashboard", label: "Dashboard" },
+    ...Object.entries(ENTITIES).map(([key, cfg]) => ({ key, label: cfg.label })),
+    { key: "map", label: "Map" },
+    { key: "reports", label: "Reports" },
+  ];
   nav.innerHTML = items.map(item => `
     <button data-tab="${item.key}" onclick="switchTab('${item.key}')"
       class="nav-btn whitespace-nowrap px-3.5 py-2.5 flex items-center gap-2 text-sm font-medium text-slate-400 hover:text-white hover:bg-white/5 transition border-b-2 border-transparent">
@@ -328,8 +410,77 @@ async function init() {
     return;
   }
   sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_ANON_KEY);
+  document.getElementById("auth-form").addEventListener("submit", handleAuthSubmit);
+
+  const { data: { session } } = await sb.auth.getSession();
+  if (session) {
+    await afterLogin(session);
+  } else {
+    showAuthScreen();
+  }
+
+  sb.auth.onAuthStateChange((event) => {
+    if (event === "SIGNED_OUT") showAuthScreen();
+  });
+}
+
+function showAuthScreen() {
+  currentUser = null;
+  document.getElementById("auth-screen").classList.remove("hidden");
+  document.getElementById("auth-status").classList.add("hidden");
+  document.getElementById("auth-status").classList.remove("flex");
+}
+
+async function afterLogin(session) {
+  currentUser = session.user;
+  document.getElementById("auth-screen").classList.add("hidden");
+  document.getElementById("auth-status").classList.remove("hidden");
+  document.getElementById("auth-status").classList.add("flex");
+  document.getElementById("user-email-badge").textContent = currentUser.email;
   await loadAll();
   switchTab("dashboard");
+}
+
+function toggleAuthMode() {
+  authMode = authMode === "signin" ? "signup" : "signin";
+  const isSignup = authMode === "signup";
+  document.getElementById("auth-subtitle").textContent = isSignup ? "Create your account" : "Sign in to your account";
+  document.getElementById("auth-submit-btn").textContent = isSignup ? "Create Account" : "Sign In";
+  document.getElementById("auth-toggle-prompt").textContent = isSignup ? "Already have an account?" : "Don't have an account?";
+  document.getElementById("auth-toggle-btn").textContent = isSignup ? "Sign in" : "Create one";
+  document.getElementById("auth-error").textContent = "";
+}
+
+async function handleAuthSubmit(e) {
+  e.preventDefault();
+  const email = document.getElementById("auth-email").value.trim();
+  const password = document.getElementById("auth-password").value;
+  const errEl = document.getElementById("auth-error");
+  errEl.textContent = "";
+  try {
+    if (authMode === "signup") {
+      const { data, error } = await sb.auth.signUp({ email, password });
+      if (error) throw error;
+      if (data.session) {
+        await afterLogin(data.session);
+      } else {
+        errEl.className = "text-xs text-emerald-600 min-h-[1rem]";
+        errEl.textContent = "Check your email to confirm your account, then sign in.";
+      }
+    } else {
+      const { data, error } = await sb.auth.signInWithPassword({ email, password });
+      if (error) throw error;
+      await afterLogin(data.session);
+    }
+  } catch (err) {
+    errEl.className = "text-xs text-red-500 min-h-[1rem]";
+    errEl.textContent = err.message;
+  }
+}
+
+async function handleLogout() {
+  await sb.auth.signOut();
+  showAuthScreen();
 }
 
 async function loadAll() {
@@ -374,23 +525,32 @@ function escapeHtml(str) {
 /* ============================================================
    TAB SWITCHING
    ============================================================ */
+const NON_ENTITY_TABS = { dashboard: "Dashboard", map: "Map", reports: "Reports" };
+
 function switchTab(tab) {
   currentTab = tab;
   highlightNav();
-  const title = tab === "dashboard" ? "Dashboard" : ENTITIES[tab].label;
+  const title = NON_ENTITY_TABS[tab] || ENTITIES[tab].label;
   document.getElementById("page-title").textContent = title;
   const addBtn = document.getElementById("add-btn");
   const importBtn = document.getElementById("import-btn");
+  const exportBtn = document.getElementById("export-btn");
 
-  if (tab === "dashboard") {
+  if (NON_ENTITY_TABS[tab]) {
     addBtn.classList.add("hidden");
     importBtn.classList.add("hidden");
-    renderDashboard();
+    exportBtn.classList.add("hidden");
+    if (tab === "dashboard") renderDashboard();
+    else if (tab === "map") renderMap();
+    else if (tab === "reports") renderReports();
     return;
   }
 
   addBtn.classList.remove("hidden");
   addBtn.onclick = () => openModal(tab);
+
+  exportBtn.classList.remove("hidden");
+  exportBtn.onclick = () => exportCurrentTab();
 
   if (tab === "contacts") {
     importBtn.classList.remove("hidden");
@@ -413,6 +573,14 @@ function renderDashboard() {
     .filter(t => t.status !== "completed")
     .sort((a, b) => (a.due_date || "9999").localeCompare(b.due_date || "9999"))
     .slice(0, 6);
+
+  const now = new Date();
+  const in90 = new Date(now.getTime() + 90 * 24 * 60 * 60 * 1000);
+  const expiringLeases = state.deals
+    .filter(d => d.deal_type === "lease" && d.lease_end_date)
+    .filter(d => { const end = new Date(d.lease_end_date); return end >= now && end <= in90; })
+    .sort((a, b) => a.lease_end_date.localeCompare(b.lease_end_date));
+
   const stageCounts = {};
   Object.keys(STAGE_LABELS).forEach(s => stageCounts[s] = 0);
   state.deals.forEach(d => { if (stageCounts[d.stage] !== undefined) stageCounts[d.stage]++; });
@@ -465,6 +633,23 @@ function renderDashboard() {
               </li>`).join("")}
           </ul>` : `<div class="text-sm text-slate-400">No open tasks. Nice.</div>`}
       </div>
+    </div>
+    <div class="bg-white rounded-2xl p-5 shadow-sm border border-slate-200 mt-6">
+      <h3 class="font-semibold text-slate-900 mb-3">Leases Expiring Soon (next 90 days)</h3>
+      ${expiringLeases.length ? `
+        <ul class="divide-y divide-slate-100">
+          ${expiringLeases.map(d => `
+            <li class="py-2.5 flex items-center justify-between text-sm">
+              <div>
+                <div class="font-medium text-slate-800">${escapeHtml(d.name)}</div>
+                <div class="text-slate-500 text-xs mt-0.5">${lookup("properties", d.property_id)} · ${lookup("companies", d.company_id)}</div>
+              </div>
+              <div class="text-right">
+                <div class="text-xs font-semibold text-amber-600">${d.lease_end_date}</div>
+                <button onclick="openModal('deals','${d.id}')" class="text-amber-600 text-xs font-medium hover:underline">Edit</button>
+              </div>
+            </li>`).join("")}
+        </ul>` : `<div class="text-sm text-slate-400">No leases expiring in the next 90 days.</div>`}
     </div>
   `;
 }
@@ -547,7 +732,7 @@ function openModal(entityKey, id = null) {
 
   document.getElementById("modal-form").innerHTML = cfg.fields.map(f => {
     const value = record ? (record[f.key] ?? "") : "";
-    const wrapAttrs = f.showIf ? ` data-showif="${f.showIf}"` : "";
+    const wrapAttrs = f.showIf ? ` data-showif="${f.showIf}" data-showif-field="${f.showIfField}"` : "";
     if (f.type === "textarea") {
       return `<div${wrapAttrs}>
         <label class="block text-xs font-medium text-slate-600 mb-1">${f.label}</label>
@@ -592,18 +777,42 @@ function openModal(entityKey, id = null) {
 
   document.getElementById("modal-form").onsubmit = handleSubmit;
 
-  // Conditional field visibility (industrial vs multifamily) for properties
-  if (entityKey === "properties") {
-    const form = document.getElementById("modal-form");
-    const typeSelect = form.querySelector('[name="property_type"]');
+  // Conditional field visibility (e.g. industrial vs multifamily fields,
+  // lease-only date fields) — driven generically by each field's
+  // showIf / showIfField config rather than being hardcoded per entity.
+  const form = document.getElementById("modal-form");
+  const controllingFieldNames = new Set(cfg.fields.filter(f => f.showIfField).map(f => f.showIfField));
+  controllingFieldNames.forEach(fieldName => {
+    const ctrlEl = form.querySelector(`[name="${fieldName}"]`);
+    if (!ctrlEl) return;
     const applyVisibility = () => {
-      const type = typeSelect.value;
-      form.querySelectorAll("[data-showif]").forEach(el => {
-        el.style.display = (el.dataset.showif === type) ? "" : "none";
+      const val = ctrlEl.value;
+      form.querySelectorAll(`[data-showif-field="${fieldName}"]`).forEach(el => {
+        el.style.display = (el.dataset.showif === val) ? "" : "none";
       });
     };
-    typeSelect.addEventListener("change", applyVisibility);
+    ctrlEl.addEventListener("change", applyVisibility);
     applyVisibility();
+  });
+
+  // Activity log + attachments panels (only when editing an existing record)
+  const extra = document.getElementById("modal-extra");
+  extra.innerHTML = "";
+  if (id) {
+    if (entityKey === "contacts" || entityKey === "deals") {
+      extra.innerHTML += `<div id="activity-panel-container"></div>`;
+      renderActivityPanel(entityKey, id).then(html => {
+        const el = document.getElementById("activity-panel-container");
+        if (el) el.innerHTML = html;
+      });
+    }
+    if (entityKey === "properties" || entityKey === "units" || entityKey === "deals") {
+      extra.innerHTML += `<div id="documents-panel-container"></div>`;
+      renderDocumentsPanel(entityKey, id).then(html => {
+        const el = document.getElementById("documents-panel-container");
+        if (el) el.innerHTML = html;
+      });
+    }
   }
 
   document.getElementById("modal-backdrop").classList.remove("hidden");
@@ -611,8 +820,99 @@ function openModal(entityKey, id = null) {
 
 function closeModal() {
   document.getElementById("modal-backdrop").classList.add("hidden");
+  document.getElementById("modal-extra").innerHTML = "";
   editingEntity = null;
   editingId = null;
+}
+
+/* ============================================================
+   ACTIVITY LOG (contacts + deals)
+   ============================================================ */
+async function renderActivityPanel(entityType, entityId) {
+  const { data, error } = await sb.from("activities").select("*").eq("entity_type", entityType).eq("entity_id", entityId).order("created_at", { ascending: false });
+  const list = error ? [] : (data || []);
+  return `
+    <div class="border-t border-slate-200 pt-4">
+      <h3 class="text-sm font-semibold text-slate-900 mb-2">Activity Log</h3>
+      <div class="space-y-2 max-h-48 overflow-y-auto mb-3">
+        ${list.length ? list.map(a => `
+          <div class="text-sm bg-slate-50 rounded-lg px-3 py-2">
+            <div class="flex justify-between items-center gap-2">
+              <span class="text-[10px] font-bold uppercase tracking-wide text-amber-600">${fmtLabel(a.activity_type)}</span>
+              <span class="text-[11px] text-slate-400 whitespace-nowrap">${new Date(a.created_at).toLocaleString()}</span>
+            </div>
+            <div class="text-slate-700 mt-1">${escapeHtml(a.description)}</div>
+          </div>`).join("") : `<div class="text-xs text-slate-400">No activity logged yet.</div>`}
+      </div>
+      <div class="flex gap-2">
+        <select id="new-activity-type" class="border border-slate-300 rounded-lg px-2 py-2 text-xs">
+          <option value="note">Note</option>
+          <option value="call">Call</option>
+          <option value="email">Email</option>
+          <option value="meeting">Meeting</option>
+        </select>
+        <input id="new-activity-desc" type="text" placeholder="Log a call, email, meeting…" class="flex-1 border border-slate-300 rounded-lg px-2 py-2 text-xs" />
+        <button type="button" onclick="addActivity('${entityType}','${entityId}')" class="bg-slate-800 hover:bg-slate-900 text-white text-xs font-semibold px-3 py-2 rounded-lg whitespace-nowrap">Add</button>
+      </div>
+    </div>`;
+}
+
+async function addActivity(entityType, entityId) {
+  const typeEl = document.getElementById("new-activity-type");
+  const descEl = document.getElementById("new-activity-desc");
+  const description = descEl.value.trim();
+  if (!description) return;
+  const { error } = await sb.from("activities").insert({ entity_type: entityType, entity_id: entityId, activity_type: typeEl.value, description });
+  if (error) { alert("Error logging activity: " + error.message); return; }
+  const html = await renderActivityPanel(entityType, entityId);
+  const el = document.getElementById("activity-panel-container");
+  if (el) el.innerHTML = html;
+}
+
+/* ============================================================
+   DOCUMENT ATTACHMENTS (properties, units, deals)
+   ============================================================ */
+async function renderDocumentsPanel(entityType, entityId) {
+  const { data, error } = await sb.from("documents").select("*").eq("entity_type", entityType).eq("entity_id", entityId).order("uploaded_at", { ascending: false });
+  const list = error ? [] : (data || []);
+  return `
+    <div class="border-t border-slate-200 pt-4">
+      <h3 class="text-sm font-semibold text-slate-900 mb-2">Attachments</h3>
+      <div class="space-y-1.5 mb-3">
+        ${list.length ? list.map(d => `
+          <div class="flex items-center justify-between text-sm bg-slate-50 rounded-lg px-3 py-2">
+            <a href="${d.file_url}" target="_blank" rel="noopener" class="text-amber-600 hover:underline truncate mr-2">${escapeHtml(d.file_name)}</a>
+            <button type="button" onclick="deleteDocument('${d.id}','${entityType}','${entityId}')" class="text-red-500 text-xs font-medium whitespace-nowrap">Remove</button>
+          </div>`).join("") : `<div class="text-xs text-slate-400">No files attached yet.</div>`}
+      </div>
+      <input type="file" id="doc-upload-input" class="hidden" onchange="uploadDocument(event,'${entityType}','${entityId}')" />
+      <button type="button" onclick="document.getElementById('doc-upload-input').click()" class="bg-white border border-slate-300 hover:border-slate-400 text-slate-700 text-xs font-semibold px-3 py-2 rounded-lg">+ Upload File</button>
+    </div>`;
+}
+
+async function uploadDocument(event, entityType, entityId) {
+  const file = event.target.files[0];
+  if (!file) return;
+  const path = `${entityType}/${entityId}/${Date.now()}_${file.name}`;
+  const { error: upErr } = await sb.storage.from("attachments").upload(path, file);
+  if (upErr) { alert("Upload failed: " + upErr.message); return; }
+  const { data: pub } = sb.storage.from("attachments").getPublicUrl(path);
+  const { error } = await sb.from("documents").insert({ entity_type: entityType, entity_id: entityId, file_name: file.name, file_path: path, file_url: pub.publicUrl });
+  if (error) { alert("Error saving file record: " + error.message); return; }
+  event.target.value = "";
+  const html = await renderDocumentsPanel(entityType, entityId);
+  const el = document.getElementById("documents-panel-container");
+  if (el) el.innerHTML = html;
+}
+
+async function deleteDocument(id, entityType, entityId) {
+  if (!confirm("Remove this file?")) return;
+  const { data: doc } = await sb.from("documents").select("*").eq("id", id).single();
+  if (doc) await sb.storage.from("attachments").remove([doc.file_path]);
+  await sb.from("documents").delete().eq("id", id);
+  const html = await renderDocumentsPanel(entityType, entityId);
+  const el = document.getElementById("documents-panel-container");
+  if (el) el.innerHTML = html;
 }
 
 // Resolves a typed combobox value to an existing record's id, or creates a
@@ -707,6 +1007,241 @@ async function deleteRecord(entityKey, id) {
     console.error(err);
   }
 }
+
+/* ============================================================
+   MAP VIEW
+   ============================================================ */
+let leafletMap = null;
+
+async function renderMap() {
+  document.getElementById("content").innerHTML = `
+    <div id="map-container" style="height:70vh" class="rounded-2xl overflow-hidden border border-slate-200 shadow-sm"></div>
+    <div id="map-status" class="text-xs text-slate-400 mt-2"></div>
+  `;
+
+  if (leafletMap) { leafletMap.remove(); leafletMap = null; }
+  leafletMap = L.map("map-container").setView([39.8, -98.6], 4);
+  L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
+    attribution: "&copy; OpenStreetMap contributors",
+    maxZoom: 19,
+  }).addTo(leafletMap);
+
+  const withCoords = state.properties.filter(p => p.lat && p.lng);
+  withCoords.forEach(p => addPropertyMarker(p));
+  if (withCoords.length) {
+    leafletMap.fitBounds(L.latLngBounds(withCoords.map(p => [p.lat, p.lng])), { padding: [40, 40] });
+  }
+
+  const needsGeocode = state.properties.filter(p => (!p.lat || !p.lng) && p.address);
+  if (needsGeocode.length) {
+    document.getElementById("map-status").textContent = `Locating ${needsGeocode.length} propert${needsGeocode.length === 1 ? "y" : "ies"} on the map…`;
+    geocodeQueue(needsGeocode);
+  } else if (!withCoords.length) {
+    document.getElementById("map-status").textContent = "Add an address to your properties to see them here.";
+  }
+}
+
+function addPropertyMarker(p) {
+  const marker = L.marker([p.lat, p.lng]).addTo(leafletMap);
+  marker.bindPopup(`<strong>${escapeHtml(p.name)}</strong><br>${escapeHtml(p.address || "")}<br>${fmtLabel(p.property_type)}`);
+}
+
+async function geocodeQueue(properties) {
+  for (const p of properties) {
+    try {
+      const query = [p.address, p.city, p.state, p.zip].filter(Boolean).join(", ");
+      const res = await fetch(`https://nominatim.openstreetmap.org/search?format=json&limit=1&q=${encodeURIComponent(query)}`);
+      const results = await res.json();
+      if (results && results[0]) {
+        const lat = parseFloat(results[0].lat), lng = parseFloat(results[0].lon);
+        await sb.from("properties").update({ lat, lng }).eq("id", p.id);
+        const local = state.properties.find(x => x.id === p.id);
+        if (local) { local.lat = lat; local.lng = lng; }
+        if (currentTab === "map" && leafletMap) addPropertyMarker({ ...p, lat, lng });
+      }
+    } catch (e) {
+      console.error("geocode failed for", p.name, e);
+    }
+    await new Promise(r => setTimeout(r, 1100)); // respect Nominatim's 1 req/sec limit
+  }
+  const status = document.getElementById("map-status");
+  if (status) status.textContent = "";
+}
+
+/* ============================================================
+   REPORTS
+   ============================================================ */
+function renderReports() {
+  const closedWon = state.deals.filter(d => d.stage === "closed_won");
+  const closedLost = state.deals.filter(d => d.stage === "closed_lost");
+  const totalClosed = closedWon.length + closedLost.length;
+  const winRate = totalClosed ? Math.round((closedWon.length / totalClosed) * 100) : 0;
+  const avgDealSize = closedWon.length ? closedWon.reduce((s, d) => s + (Number(d.deal_value) || 0), 0) / closedWon.length : 0;
+
+  const daysToCloseList = closedWon
+    .filter(d => d.actual_close_date && d.created_at)
+    .map(d => (new Date(d.actual_close_date) - new Date(d.created_at)) / (1000 * 60 * 60 * 24))
+    .filter(n => !isNaN(n) && n >= 0);
+  const avgDaysToClose = daysToCloseList.length ? Math.round(daysToCloseList.reduce((a, b) => a + b, 0) / daysToCloseList.length) : null;
+
+  const brokerMap = new Map();
+  state.commissions.forEach(c => {
+    const name = c.broker_name || "Unassigned";
+    const entry = brokerMap.get(name) || { count: 0, total: 0 };
+    entry.count++;
+    entry.total += Number(c.commission_amount) || 0;
+    brokerMap.set(name, entry);
+  });
+  const brokerRows = [...brokerMap.entries()].sort((a, b) => b[1].total - a[1].total);
+
+  const mfProperties = state.properties.filter(p => p.property_type === "multifamily");
+  const rentRollUnits = state.units.filter(u => {
+    const prop = state.properties.find(p => p.id === u.property_id);
+    return prop && prop.property_type === "multifamily";
+  });
+
+  const cards = [
+    { label: "Win Rate", value: totalClosed ? `${winRate}%` : "—", accent: "emerald" },
+    { label: "Avg Deal Size", value: closedWon.length ? fmtMoney(avgDealSize) : "—", accent: "amber" },
+    { label: "Avg Days to Close", value: avgDaysToClose !== null ? avgDaysToClose : "—", accent: "sky" },
+    { label: "Closed Deals", value: totalClosed, accent: "violet" },
+  ];
+
+  document.getElementById("content").innerHTML = `
+    <div class="grid grid-cols-2 md:grid-cols-4 gap-4 mb-6">
+      ${cards.map(c => `
+        <div class="bg-white rounded-2xl p-4 shadow-sm border border-slate-200">
+          <div class="text-xs text-slate-500 font-semibold uppercase tracking-wide">${c.label}</div>
+          <div class="text-2xl font-bold text-slate-900 mt-1.5 tracking-tight">${c.value}</div>
+        </div>`).join("")}
+    </div>
+
+    <div class="bg-white rounded-2xl p-5 shadow-sm border border-slate-200 mb-6">
+      <h3 class="font-semibold text-slate-900 mb-3">Commission Leaderboard</h3>
+      ${brokerRows.length ? `
+        <table class="w-full text-sm">
+          <thead><tr class="text-left text-[10px] uppercase tracking-wider text-slate-500 font-bold border-b border-slate-200">
+            <th class="py-2">Broker</th><th class="py-2">Deals</th><th class="py-2">Total Commission</th>
+          </tr></thead>
+          <tbody>
+            ${brokerRows.map(([name, d]) => `
+              <tr class="border-b border-slate-100 last:border-0">
+                <td class="py-2.5 font-medium text-slate-800">${escapeHtml(name)}</td>
+                <td class="py-2.5 text-slate-600">${d.count}</td>
+                <td class="py-2.5 text-slate-600">${fmtMoney(d.total)}</td>
+              </tr>`).join("")}
+          </tbody>
+        </table>` : `<div class="text-sm text-slate-400">No commissions logged yet.</div>`}
+    </div>
+
+    <div class="bg-white rounded-2xl p-5 shadow-sm border border-slate-200">
+      <h3 class="font-semibold text-slate-900 mb-1">Multifamily Rent Roll</h3>
+      <p class="text-xs text-slate-500 mb-3">${mfProperties.length} multifamily propert${mfProperties.length === 1 ? "y" : "ies"} · ${rentRollUnits.length} unit${rentRollUnits.length === 1 ? "" : "s"} tracked</p>
+      ${rentRollUnits.length ? `
+        <table class="w-full text-sm">
+          <thead><tr class="text-left text-[10px] uppercase tracking-wider text-slate-500 font-bold border-b border-slate-200">
+            <th class="py-2">Unit</th><th class="py-2">Property</th><th class="py-2">SqFt</th><th class="py-2">Status</th><th class="py-2">Rent</th>
+          </tr></thead>
+          <tbody>
+            ${rentRollUnits.map(u => `
+              <tr class="border-b border-slate-100 last:border-0">
+                <td class="py-2.5 font-medium text-slate-800">${escapeHtml(u.unit_name)}</td>
+                <td class="py-2.5 text-slate-600">${lookup("properties", u.property_id)}</td>
+                <td class="py-2.5 text-slate-600">${u.sqft ?? "—"}</td>
+                <td class="py-2.5">${badge(u.status, UNIT_STATUS_COLORS)}</td>
+                <td class="py-2.5 text-slate-600">${fmtMoney(u.asking_rate)}</td>
+              </tr>`).join("")}
+          </tbody>
+        </table>` : `<div class="text-sm text-slate-400">No multifamily units yet — add units to a property marked "Multifamily".</div>`}
+    </div>
+  `;
+}
+
+/* ============================================================
+   EXPORT TO EXCEL
+   ============================================================ */
+function exportCurrentTab() {
+  const cfg = ENTITIES[currentTab];
+  if (!cfg) return;
+  const rows = (state[currentTab] || []).map(r => {
+    const out = {};
+    cfg.fields.forEach(f => {
+      let val = r[f.key];
+      if (f.type === "ref") val = lookup(f.ref, val);
+      else if (f.type === "select") val = fmtLabel(val);
+      out[f.label] = (val === null || val === undefined) ? "" : val;
+    });
+    return out;
+  });
+  if (!rows.length) { alert("Nothing to export yet."); return; }
+  const ws = XLSX.utils.json_to_sheet(rows);
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, ws, cfg.label.slice(0, 31));
+  XLSX.writeFile(wb, `${cfg.table}.xlsx`);
+}
+
+/* ============================================================
+   GLOBAL SEARCH
+   ============================================================ */
+const SEARCH_CONFIG = {
+  companies: r => [r.name, r.city, r.phone],
+  contacts: r => [r.first_name, r.last_name, r.email, r.phone, r.title],
+  properties: r => [r.name, r.address, r.city, r.zoning],
+  units: r => [r.unit_name],
+  deals: r => [r.name],
+  comps: r => [r.property_name, r.address, r.city],
+  tasks: r => [r.title],
+};
+
+let searchDebounce = null;
+function handleGlobalSearch(event) {
+  clearTimeout(searchDebounce);
+  const term = event.target.value.trim().toLowerCase();
+  const resultsEl = document.getElementById("search-results");
+  if (!term) { resultsEl.classList.add("hidden"); resultsEl.innerHTML = ""; return; }
+  searchDebounce = setTimeout(() => {
+    const matches = [];
+    Object.entries(SEARCH_CONFIG).forEach(([entityKey, fieldsFn]) => {
+      (state[entityKey] || []).forEach(r => {
+        const haystack = fieldsFn(r).filter(Boolean).join(" ").toLowerCase();
+        if (haystack.includes(term)) matches.push({ entityKey, record: r });
+      });
+    });
+    renderSearchResults(matches.slice(0, 20), term);
+  }, 150);
+}
+
+function renderSearchResults(matches, term) {
+  const resultsEl = document.getElementById("search-results");
+  if (!matches.length) {
+    resultsEl.innerHTML = `<div class="p-4 text-sm text-slate-400">No matches for "${escapeHtml(term)}"</div>`;
+    resultsEl.classList.remove("hidden");
+    return;
+  }
+  resultsEl.innerHTML = matches.map(m => {
+    const cfg = ENTITIES[m.entityKey];
+    return `
+      <button type="button" onclick="goToSearchResult('${m.entityKey}','${m.record.id}')" class="w-full text-left px-4 py-2.5 hover:bg-amber-50 border-b border-slate-100 last:border-0 flex items-center justify-between gap-2">
+        <span class="text-sm text-slate-800 truncate">${escapeHtml(cfg.display(m.record))}</span>
+        <span class="text-[10px] font-bold uppercase tracking-wide text-slate-400 shrink-0">${cfg.label}</span>
+      </button>`;
+  }).join("");
+  resultsEl.classList.remove("hidden");
+}
+
+function goToSearchResult(entityKey, id) {
+  document.getElementById("search-results").classList.add("hidden");
+  document.getElementById("global-search").value = "";
+  switchTab(entityKey);
+  openModal(entityKey, id);
+}
+
+document.addEventListener("click", e => {
+  const wrap = document.getElementById("global-search");
+  const results = document.getElementById("search-results");
+  if (!wrap || !results) return;
+  if (!wrap.contains(e.target) && !results.contains(e.target)) results.classList.add("hidden");
+});
 
 /* ============================================================
    EXCEL / CSV CONTACT IMPORT
