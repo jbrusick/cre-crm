@@ -20,6 +20,20 @@
   ::-webkit-scrollbar { width: 8px; height: 8px; }
   ::-webkit-scrollbar-thumb { background: #cbd5e1; border-radius: 4px; }
   table { font-variant-numeric: tabular-nums; }
+
+  @keyframes fadeSlideIn { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: translateY(0); } }
+  #content { animation: fadeSlideIn 0.25s ease-out; }
+
+  @keyframes modalIn { from { opacity: 0; transform: scale(0.96) translateY(8px); } to { opacity: 1; transform: scale(1) translateY(0); } }
+  #modal-box { animation: modalIn 0.18s ease-out; }
+
+  .hover-lift { transition: transform 0.15s ease, box-shadow 0.15s ease; }
+  .hover-lift:hover { transform: translateY(-2px); box-shadow: 0 8px 20px -6px rgba(15,23,42,0.15); }
+
+  #global-search:focus { width: 20rem; transition: width 0.2s ease; }
+
+  .spinner { border: 3px solid rgba(245,158,11,0.2); border-top-color: #f59e0b; border-radius: 9999px; width: 28px; height: 28px; animation: spin 0.7s linear infinite; }
+  @keyframes spin { to { transform: rotate(360deg); } }
 </style>
 </head>
 <body class="bg-[#f3f4f6] text-slate-800">
@@ -72,7 +86,7 @@
 
   <!-- Main -->
   <main class="flex-1 min-w-0">
-    <div id="content" class="p-7"></div>
+    <div id="content" class="p-7 max-w-[1600px] mx-auto"></div>
   </main>
 </div>
 
@@ -131,6 +145,9 @@ const TASK_PRIORITY_COLORS = { low:"slate", medium:"amber", high:"red" };
 const TASK_STATUS_COLORS = { pending:"amber", completed:"emerald" };
 const COMMISSION_STATUS_COLORS = { pending:"amber", invoiced:"sky", paid:"emerald" };
 const DEAL_TYPE_COLORS = { lease:"sky", sale:"violet" };
+const ACTIVITY_TYPE_COLORS = { call:"sky", email:"violet", meeting:"amber", note:"slate", stage_change:"emerald" };
+const SECTOR_OPTIONS = ["industrial","multifamily","office","retail","logistics","land","investment","other"];
+const SECTOR_COLORS = { industrial:"amber", multifamily:"sky", office:"slate", retail:"violet", logistics:"lime", land:"pink", investment:"emerald", other:"gray" };
 
 function badge(value, colorMap) {
   if (!value) return "—";
@@ -153,6 +170,7 @@ const ICONS = {
   comps: '<path d="M4 19h16M7 19V9l4-3 4 3v10M7 19H4V13l3-2M17 19h3v-8l-3-2"/>',
   map: '<path d="M9 4l6 2 6-2v14l-6 2-6-2-6 2V6l6-2zM9 4v14M15 6v14"/>',
   reports: '<path d="M4 19V5M4 19h16M8 19v-6M13 19v-9M18 19v-4"/>',
+  closed: '<circle cx="12" cy="12" r="9"/><path d="M8.5 12.5l2.5 2.5 4.5-5"/>',
 };
 function iconSvg(key, cls) {
   return `<svg class="${cls}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round">${ICONS[key] || ""}</svg>`;
@@ -163,11 +181,12 @@ function iconSvg(key, cls) {
    ============================================================ */
 const ENTITIES = {
   companies: {
-    label: "Companies", table: "companies", icon: "🏢",
+    label: "Companies", table: "companies", icon: "🏢", groupBy: "sector",
     display: r => r.name,
     fields: [
       { key: "name", label: "Company Name", type: "text", required: true },
       { key: "company_type", label: "Type", type: "select", options: ["owner","tenant","broker","investor","vendor","other"] },
+      { key: "sector", label: "Sector", type: "select", options: SECTOR_OPTIONS },
       { key: "website", label: "Website", type: "text" },
       { key: "phone", label: "Phone", type: "text" },
       { key: "address", label: "Address", type: "text" },
@@ -179,19 +198,22 @@ const ENTITIES = {
     columns: [
       { key: "name", label: "Name" },
       { key: "company_type", label: "Type", fn: r => badge(r.company_type, CONTACT_TYPE_COLORS) },
+      { key: "sector", label: "Sector", fn: r => badge(r.sector, SECTOR_COLORS) },
       { key: "phone", label: "Phone" },
       { key: "city", label: "City" },
       { key: "state", label: "State" },
     ]
   },
   contacts: {
-    label: "Contacts", table: "contacts", icon: "👤",
+    label: "Contacts", table: "contacts", icon: "👤", groupBy: "sector",
     display: r => [r.first_name, r.last_name].filter(Boolean).join(" "),
     fields: [
       { key: "first_name", label: "First Name", type: "text", required: true },
       { key: "last_name", label: "Last Name", type: "text" },
       { key: "title", label: "Title", type: "text" },
       { key: "contact_type", label: "Type", type: "select", options: ["owner","tenant","broker","investor","vendor","other"] },
+      { key: "sector", label: "Sector", type: "select", options: SECTOR_OPTIONS },
+      { key: "priority", label: "Priority", type: "select", options: ["low","medium","high"] },
       { key: "company_id", label: "Company", type: "ref", ref: "companies" },
       { key: "email", label: "Email", type: "text" },
       { key: "phone", label: "Phone", type: "text" },
@@ -200,6 +222,7 @@ const ENTITIES = {
     columns: [
       { key: "__name", label: "Name", fn: r => [r.first_name, r.last_name].filter(Boolean).join(" ") },
       { key: "title", label: "Title" },
+      { key: "priority", label: "Priority", fn: r => badge(r.priority, TASK_PRIORITY_COLORS) },
       { key: "contact_type", label: "Type", fn: r => badge(r.contact_type, CONTACT_TYPE_COLORS) },
       { key: "company_id", label: "Company", fn: r => lookup("companies", r.company_id) },
       { key: "email", label: "Email" },
@@ -369,6 +392,9 @@ let editingEntity = null;
 let editingId = null;
 let currentUser = null;
 let authMode = "signin"; // "signin" | "signup"
+let selectedIds = new Set();
+let currentFilters = {};
+let currentQuickSearch = "";
 
 /* ============================================================
    INIT
@@ -378,6 +404,7 @@ function buildNav() {
   const items = [
     { key: "dashboard", label: "Dashboard" },
     ...Object.entries(ENTITIES).map(([key, cfg]) => ({ key, label: cfg.label })),
+    { key: "closed", label: "Closed Deals" },
     { key: "map", label: "Map" },
     { key: "reports", label: "Reports" },
   ];
@@ -437,6 +464,7 @@ async function afterLogin(session) {
   document.getElementById("auth-status").classList.remove("hidden");
   document.getElementById("auth-status").classList.add("flex");
   document.getElementById("user-email-badge").textContent = currentUser.email;
+  document.getElementById("content").innerHTML = `<div class="flex items-center justify-center py-24"><div class="spinner"></div></div>`;
   await loadAll();
   switchTab("dashboard");
 }
@@ -525,10 +553,13 @@ function escapeHtml(str) {
 /* ============================================================
    TAB SWITCHING
    ============================================================ */
-const NON_ENTITY_TABS = { dashboard: "Dashboard", map: "Map", reports: "Reports" };
+const NON_ENTITY_TABS = { dashboard: "Dashboard", closed: "Closed Deals", map: "Map", reports: "Reports" };
 
 function switchTab(tab) {
   currentTab = tab;
+  selectedIds = new Set();
+  currentFilters = {};
+  currentQuickSearch = "";
   highlightNav();
   const title = NON_ENTITY_TABS[tab] || ENTITIES[tab].label;
   document.getElementById("page-title").textContent = title;
@@ -541,6 +572,7 @@ function switchTab(tab) {
     importBtn.classList.add("hidden");
     exportBtn.classList.add("hidden");
     if (tab === "dashboard") renderDashboard();
+    else if (tab === "closed") renderClosedDeals();
     else if (tab === "map") renderMap();
     else if (tab === "reports") renderReports();
     return;
@@ -595,7 +627,7 @@ function renderDashboard() {
   document.getElementById("content").innerHTML = `
     <div class="grid grid-cols-2 md:grid-cols-4 gap-4 mb-6">
       ${cards.map(c => `
-        <div class="bg-white rounded-2xl p-4 shadow-sm border border-slate-200 flex items-start justify-between">
+        <div class="hover-lift bg-white rounded-2xl p-4 shadow-sm border border-slate-200 flex items-start justify-between">
           <div>
             <div class="text-xs text-slate-500 font-semibold uppercase tracking-wide">${c.label}</div>
             <div class="text-2xl font-bold text-slate-900 mt-1.5 tracking-tight">${c.value}</div>
@@ -655,33 +687,254 @@ function renderDashboard() {
 }
 
 /* ============================================================
-   GENERIC TABLE VIEW
+   DUPLICATE DETECTION
    ============================================================ */
-function renderTable(entityKey) {
-  const cfg = ENTITIES[entityKey];
-  const rows = state[entityKey];
-  document.getElementById("content").innerHTML = `
+const DUPLICATE_KEY_FN = {
+  contacts: r => (r.email || "").toLowerCase().trim(),
+  companies: r => (r.name || "").toLowerCase().trim(),
+};
+
+function findDuplicateIds(entityKey) {
+  const keyFn = DUPLICATE_KEY_FN[entityKey];
+  const dupIds = new Set();
+  if (!keyFn) return dupIds;
+  const counts = new Map();
+  state[entityKey].forEach(r => {
+    const k = keyFn(r);
+    if (!k) return;
+    counts.set(k, (counts.get(k) || 0) + 1);
+  });
+  state[entityKey].forEach(r => {
+    const k = keyFn(r);
+    if (k && counts.get(k) > 1) dupIds.add(r.id);
+  });
+  return dupIds;
+}
+
+/* ============================================================
+   GENERIC TABLE VIEW (filters, duplicate flags, bulk actions,
+   optional sector grouping)
+   ============================================================ */
+function buildTableMarkup(entityKey, cfg, rows, dupIds, includeHeaderCheckbox) {
+  return `
     <div class="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden">
       <table class="w-full text-sm">
-        <thead class="bg-slate-50/80 border-b border-slate-200 sticky top-0">
+        <thead class="bg-slate-50/80 border-b border-slate-200 ${includeHeaderCheckbox ? "sticky top-0" : ""}">
           <tr>
+            <th class="px-4 py-3.5 w-8">${includeHeaderCheckbox ? '<input type="checkbox" onchange="toggleSelectAll(this)" />' : ""}</th>
             ${cfg.columns.map(c => `<th class="text-left px-4 py-3.5 font-bold text-slate-500 text-[10px] uppercase tracking-wider">${c.label}</th>`).join("")}
             <th class="px-4 py-3.5"></th>
           </tr>
         </thead>
         <tbody>
-          ${rows.length ? rows.map(r => `
-            <tr class="border-b border-slate-100 last:border-0 hover:bg-amber-50/40 transition">
-              ${cfg.columns.map(c => `<td class="px-4 py-3.5 text-slate-700">${c.fn ? c.fn(r) : escapeHtml(fmtLabel(r[c.key]))}</td>`).join("")}
+          ${rows.map(r => `
+            <tr class="border-b border-slate-100 last:border-0 hover:bg-amber-50/40 transition ${dupIds.has(r.id) ? "bg-amber-50/60" : ""}">
+              <td class="px-4 py-3.5"><input type="checkbox" class="row-checkbox" value="${r.id}" ${selectedIds.has(r.id) ? "checked" : ""} onchange="toggleRowSelect('${r.id}')" /></td>
+              ${cfg.columns.map((c, i) => `<td class="px-4 py-3.5 text-slate-700">${i === 0 && dupIds.has(r.id) ? '<span title="Possible duplicate" class="text-amber-500 mr-1">&#9888;</span>' : ""}${c.fn ? c.fn(r) : escapeHtml(fmtLabel(r[c.key]))}</td>`).join("")}
               <td class="px-4 py-3.5 text-right whitespace-nowrap">
                 <button onclick="openModal('${entityKey}','${r.id}')" class="text-amber-600 hover:underline text-xs font-semibold mr-3">Edit</button>
                 <button onclick="deleteRecord('${entityKey}','${r.id}')" class="text-red-500 hover:underline text-xs font-semibold">Delete</button>
               </td>
-            </tr>`).join("") : `<tr><td colspan="${cfg.columns.length + 1}" class="px-4 py-14 text-center text-slate-400">No records yet. Click "+ Add" to create one.</td></tr>`}
+            </tr>`).join("")}
         </tbody>
       </table>
+    </div>`;
+}
+
+function emptyStateMarkup(entityKey, cfg, hasActiveFilters) {
+  return `<div class="bg-white rounded-2xl shadow-sm border border-slate-200 p-16 text-center text-slate-400">
+    <div class="flex flex-col items-center gap-2">
+      <div class="w-11 h-11 rounded-full bg-slate-100 flex items-center justify-center text-slate-400">${iconSvg(entityKey, "w-5 h-5")}</div>
+      <div class="text-sm">${hasActiveFilters ? "No records match your filters." : `No ${cfg.label.toLowerCase()} yet. Click "+ Add" to create one.`}</div>
+    </div>
+  </div>`;
+}
+
+// Groups rows into sectioned blocks (e.g. by sector) instead of one flat
+// list — used for Contacts and Companies so they're organized rather than
+// dumped on the page in whatever order they were created.
+function renderGroupedRows(entityKey, cfg, rows, dupIds, hasActiveFilters) {
+  if (!rows.length) return emptyStateMarkup(entityKey, cfg, hasActiveFilters);
+
+  const groupField = cfg.groupBy;
+  const groups = new Map();
+  rows.forEach(r => {
+    const key = r[groupField] || "uncategorized";
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(r);
+  });
+
+  const orderedKeys = [
+    ...SECTOR_OPTIONS.filter(s => groups.has(s)),
+    ...[...groups.keys()].filter(k => !SECTOR_OPTIONS.includes(k)),
+  ];
+
+  return orderedKeys.map(key => {
+    let groupRows = groups.get(key);
+    if (entityKey === "contacts") {
+      const rank = { high: 0, medium: 1, low: 2 };
+      groupRows = groupRows.slice().sort((a, b) => (rank[a.priority] ?? 3) - (rank[b.priority] ?? 3));
+    }
+    const label = key === "uncategorized" ? "Uncategorized" : fmtLabel(key);
+    const color = SECTOR_COLORS[key] || "gray";
+    return `
+      <div class="mb-6">
+        <div class="flex items-center gap-2 mb-2 px-1">
+          <span class="w-2 h-2 rounded-full bg-${color}-500"></span>
+          <h3 class="text-sm font-bold text-slate-700 uppercase tracking-wide">${label}</h3>
+          <span class="text-xs text-slate-400">(${groupRows.length})</span>
+        </div>
+        ${buildTableMarkup(entityKey, cfg, groupRows, dupIds, false)}
+      </div>`;
+  }).join("");
+}
+
+function renderTable(entityKey) {
+  const cfg = ENTITIES[entityKey];
+  const filterFields = cfg.fields.filter(f => f.type === "select");
+  const dupIds = findDuplicateIds(entityKey);
+
+  let rows = state[entityKey];
+  filterFields.forEach(f => {
+    if (currentFilters[f.key]) rows = rows.filter(r => r[f.key] === currentFilters[f.key]);
+  });
+  if (currentQuickSearch) {
+    const term = currentQuickSearch.toLowerCase();
+    rows = rows.filter(r => cfg.columns.some(c => {
+      const val = c.fn ? c.fn(r) : fmtLabel(r[c.key]);
+      return String(val).replace(/<[^>]*>/g, "").toLowerCase().includes(term);
+    }));
+  }
+
+  const hasActiveFilters = currentQuickSearch || Object.values(currentFilters).some(Boolean);
+  const dupLabel = entityKey === "contacts" ? "contacts share an email" : entityKey === "companies" ? "companies share a name" : "";
+
+  const filterBarHtml = `
+    <div class="flex flex-wrap items-center gap-2 mb-4">
+      <input type="text" placeholder="Quick filter…" value="${escapeHtml(currentQuickSearch)}" oninput="handleQuickSearch(event,'${entityKey}')"
+        class="border border-slate-300 rounded-lg px-3 py-2 text-sm w-56 focus:outline-none focus:ring-2 focus:ring-amber-400" />
+      ${filterFields.map(f => `
+        <select onchange="handleFilterChange(event,'${entityKey}','${f.key}')" class="border border-slate-300 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-amber-400">
+          <option value="">All ${f.label}</option>
+          ${f.options.map(o => `<option value="${o}" ${currentFilters[f.key] === o ? "selected" : ""}>${fmtLabel(o)}</option>`).join("")}
+        </select>`).join("")}
+      ${hasActiveFilters ? `<button onclick="clearFilters('${entityKey}')" class="text-xs text-amber-600 font-semibold hover:underline">Clear filters</button>` : ""}
+      ${cfg.groupBy ? `
+        <button type="button" onclick="selectAllShown()" class="text-xs text-slate-500 font-semibold hover:underline ml-auto">Select all shown</button>
+        <button type="button" onclick="clearSelection()" class="text-xs text-slate-500 font-semibold hover:underline">Clear selection</button>` : ""}
+    </div>
+
+    ${dupIds.size ? `<div class="mb-4 text-xs font-medium text-amber-700 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">${dupIds.size} ${dupLabel} — possible duplicates highlighted below.</div>` : ""}
+
+    <div id="bulk-toolbar" class="hidden mb-3 items-center gap-3 bg-slate-800 text-white rounded-lg px-4 py-2.5">
+      <span id="bulk-count" class="text-sm font-medium"></span>
+      <button onclick="bulkExportSelected('${entityKey}')" class="text-xs font-semibold bg-white/10 hover:bg-white/20 px-3 py-1.5 rounded-lg">Export Selected</button>
+      <button onclick="bulkDeleteSelected('${entityKey}')" class="text-xs font-semibold bg-red-500 hover:bg-red-600 px-3 py-1.5 rounded-lg">Delete Selected</button>
     </div>
   `;
+
+  const bodyHtml = cfg.groupBy
+    ? renderGroupedRows(entityKey, cfg, rows, dupIds, hasActiveFilters)
+    : (rows.length ? buildTableMarkup(entityKey, cfg, rows, dupIds, true) : emptyStateMarkup(entityKey, cfg, hasActiveFilters));
+
+  document.getElementById("content").innerHTML = filterBarHtml + bodyHtml;
+  updateBulkToolbar();
+}
+
+function handleQuickSearch(event, entityKey) {
+  currentQuickSearch = event.target.value;
+  clearTimeout(window.__qsTimer);
+  window.__qsTimer = setTimeout(() => {
+    renderTable(entityKey);
+    const input = document.querySelector('#content input[placeholder="Quick filter…"]');
+    if (input) { input.focus(); input.setSelectionRange(input.value.length, input.value.length); }
+  }, 250);
+}
+
+function handleFilterChange(event, entityKey, key) {
+  currentFilters[key] = event.target.value;
+  renderTable(entityKey);
+}
+
+function clearFilters(entityKey) {
+  currentFilters = {};
+  currentQuickSearch = "";
+  renderTable(entityKey);
+}
+
+/* ============================================================
+   BULK ACTIONS
+   ============================================================ */
+function toggleRowSelect(id) {
+  if (selectedIds.has(id)) selectedIds.delete(id); else selectedIds.add(id);
+  updateBulkToolbar();
+}
+
+function toggleSelectAll(checkbox) {
+  document.querySelectorAll(".row-checkbox").forEach(cb => {
+    cb.checked = checkbox.checked;
+    if (checkbox.checked) selectedIds.add(cb.value); else selectedIds.delete(cb.value);
+  });
+  updateBulkToolbar();
+}
+
+// Used on grouped views (Contacts/Companies), which have multiple small
+// tables instead of one header checkbox to control them all.
+function selectAllShown() {
+  document.querySelectorAll(".row-checkbox").forEach(cb => {
+    cb.checked = true;
+    selectedIds.add(cb.value);
+  });
+  updateBulkToolbar();
+}
+
+function clearSelection() {
+  document.querySelectorAll(".row-checkbox").forEach(cb => { cb.checked = false; });
+  selectedIds = new Set();
+  updateBulkToolbar();
+}
+
+function updateBulkToolbar() {
+  const bar = document.getElementById("bulk-toolbar");
+  if (!bar) return;
+  if (selectedIds.size > 0) {
+    bar.classList.remove("hidden");
+    bar.classList.add("flex");
+    document.getElementById("bulk-count").textContent = `${selectedIds.size} selected`;
+  } else {
+    bar.classList.add("hidden");
+    bar.classList.remove("flex");
+  }
+}
+
+async function bulkDeleteSelected(entityKey) {
+  if (!selectedIds.size) return;
+  if (!confirm(`Delete ${selectedIds.size} record(s)? This cannot be undone.`)) return;
+  const cfg = ENTITIES[entityKey];
+  const { error } = await sb.from(cfg.table).delete().in("id", [...selectedIds]);
+  if (error) { alert("Error deleting: " + error.message); return; }
+  selectedIds = new Set();
+  await loadAll();
+  renderTable(entityKey);
+}
+
+function bulkExportSelected(entityKey) {
+  const cfg = ENTITIES[entityKey];
+  const rows = state[entityKey].filter(r => selectedIds.has(r.id)).map(r => {
+    const out = {};
+    cfg.fields.forEach(f => {
+      let val = r[f.key];
+      if (f.type === "ref") val = lookup(f.ref, val);
+      else if (f.type === "select") val = fmtLabel(val);
+      out[f.label] = (val === null || val === undefined) ? "" : val;
+    });
+    return out;
+  });
+  if (!rows.length) return;
+  const ws = XLSX.utils.json_to_sheet(rows);
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, ws, cfg.label.slice(0, 31));
+  XLSX.writeFile(wb, `${cfg.table}_selected.xlsx`);
 }
 
 /* ============================================================
@@ -703,7 +956,7 @@ function renderDealsPipeline() {
           <div class="text-xs text-slate-500 px-1 mb-2 font-medium">${fmtMoney(total)}</div>
           <div class="kanban-col space-y-2 overflow-y-auto max-h-[65vh]">
             ${deals.map(d => `
-              <div onclick="openModal('deals','${d.id}')" class="bg-white rounded-xl p-3 shadow-sm border border-slate-200 cursor-pointer hover:shadow-md hover:border-slate-300 transition">
+              <div onclick="openModal('deals','${d.id}')" class="hover-lift bg-white rounded-xl p-3 shadow-sm border border-slate-200 cursor-pointer hover:border-slate-300">
                 <div class="font-semibold text-sm text-slate-900">${escapeHtml(d.name)}</div>
                 <div class="mt-1.5">${badge(d.deal_type, DEAL_TYPE_COLORS)}</div>
                 <div class="text-xs text-slate-500 mt-1.5 font-medium">${fmtMoney(d.deal_value)}</div>
@@ -795,6 +1048,30 @@ function openModal(entityKey, id = null) {
     applyVisibility();
   });
 
+  // Commission auto-calculator: fills commission_amount from the linked
+  // deal's value x rate x split whenever those inputs change (percentage
+  // commissions only) — user can still type over it manually afterward.
+  if (entityKey === "commissions") {
+    const dealInput = form.querySelector('[name="deal_id"]');
+    const typeSelect = form.querySelector('[name="commission_type"]');
+    const rateInput = form.querySelector('[name="commission_rate"]');
+    const splitInput = form.querySelector('[name="split_percentage"]');
+    const amountInput = form.querySelector('[name="commission_amount"]');
+    const recalcCommission = () => {
+      if (typeSelect.value !== "percentage" || !rateInput.value) return;
+      const deal = state.deals.find(d => d.name.toLowerCase().trim() === dealInput.value.toLowerCase().trim());
+      if (!deal || !deal.deal_value) return;
+      const rate = Number(rateInput.value) / 100;
+      const split = splitInput.value ? Number(splitInput.value) / 100 : 1;
+      amountInput.value = Math.round(Number(deal.deal_value) * rate * split * 100) / 100;
+    };
+    [dealInput, typeSelect, rateInput, splitInput].forEach(el => {
+      if (!el) return;
+      el.addEventListener("input", recalcCommission);
+      el.addEventListener("change", recalcCommission);
+    });
+  }
+
   // Activity log + attachments panels (only when editing an existing record)
   const extra = document.getElementById("modal-extra");
   extra.innerHTML = "";
@@ -838,7 +1115,7 @@ async function renderActivityPanel(entityType, entityId) {
         ${list.length ? list.map(a => `
           <div class="text-sm bg-slate-50 rounded-lg px-3 py-2">
             <div class="flex justify-between items-center gap-2">
-              <span class="text-[10px] font-bold uppercase tracking-wide text-amber-600">${fmtLabel(a.activity_type)}</span>
+              ${badge(a.activity_type, ACTIVITY_TYPE_COLORS)}
               <span class="text-[11px] text-slate-400 whitespace-nowrap">${new Date(a.created_at).toLocaleString()}</span>
             </div>
             <div class="text-slate-700 mt-1">${escapeHtml(a.description)}</div>
@@ -944,12 +1221,38 @@ async function resolveRef(entityRef, text, contextData) {
   return created.id;
 }
 
+// Logs a deal's stage change to its activity timeline and auto-creates a
+// 3-day follow-up task (skipped once the deal is closed).
+async function logStageChange(dealId, dealName, fromStage, toStage) {
+  await sb.from("activities").insert({
+    entity_type: "deals",
+    entity_id: dealId,
+    activity_type: "stage_change",
+    description: `Stage changed from ${fmtLabel(fromStage)} to ${fmtLabel(toStage)}`,
+  });
+  if (!["closed_won", "closed_lost"].includes(toStage)) {
+    const due = new Date();
+    due.setDate(due.getDate() + 3);
+    await sb.from("tasks").insert({
+      deal_id: dealId,
+      title: `Follow up: ${dealName} (now ${fmtLabel(toStage)})`,
+      due_date: due.toISOString().slice(0, 10),
+      priority: "medium",
+      status: "pending",
+    });
+  }
+}
+
 async function handleSubmit(e) {
   e.preventDefault();
   const cfg = ENTITIES[editingEntity];
   const formData = new FormData(e.target);
   const data = {};
   const refFields = cfg.fields.filter(f => f.type === "ref");
+
+  const previousDealStage = (editingEntity === "deals" && editingId)
+    ? (state.deals.find(d => d.id === editingId) || {}).stage
+    : null;
 
   cfg.fields.forEach(f => {
     if (f.type === "ref") return; // resolved below, in field order
@@ -976,6 +1279,9 @@ async function handleSubmit(e) {
     if (editingId) {
       const { error } = await sb.from(cfg.table).update(data).eq("id", editingId);
       if (error) throw error;
+      if (editingEntity === "deals" && previousDealStage && previousDealStage !== data.stage) {
+        await logStageChange(editingId, data.name, previousDealStage, data.stage);
+      }
     } else {
       const { error } = await sb.from(cfg.table).insert(data);
       if (error) throw error;
@@ -1066,6 +1372,71 @@ async function geocodeQueue(properties) {
   }
   const status = document.getElementById("map-status");
   if (status) status.textContent = "";
+}
+
+/* ============================================================
+   CLOSED DEALS
+   ============================================================ */
+function renderClosedDeals() {
+  const closed = state.deals
+    .filter(d => d.stage === "closed_won" || d.stage === "closed_lost")
+    .sort((a, b) => (b.actual_close_date || b.updated_at || "").localeCompare(a.actual_close_date || a.updated_at || ""));
+
+  const won = closed.filter(d => d.stage === "closed_won");
+  const lost = closed.filter(d => d.stage === "closed_lost");
+  const wonValue = won.reduce((s, d) => s + (Number(d.deal_value) || 0), 0);
+
+  const cards = [
+    { label: "Closed Won", value: won.length, accent: "emerald" },
+    { label: "Closed Lost", value: lost.length, accent: "red" },
+    { label: "Total Won Value", value: fmtMoney(wonValue), accent: "amber" },
+  ];
+
+  document.getElementById("content").innerHTML = `
+    <div class="grid grid-cols-1 sm:grid-cols-3 gap-4 mb-6">
+      ${cards.map(c => `
+        <div class="hover-lift bg-white rounded-2xl p-4 shadow-sm border border-slate-200">
+          <div class="text-xs text-slate-500 font-semibold uppercase tracking-wide">${c.label}</div>
+          <div class="text-2xl font-bold text-slate-900 mt-1.5 tracking-tight">${c.value}</div>
+        </div>`).join("")}
+    </div>
+    <div class="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden">
+      <table class="w-full text-sm">
+        <thead class="bg-slate-50/80 border-b border-slate-200 sticky top-0">
+          <tr>
+            <th class="text-left px-4 py-3.5 font-bold text-slate-500 text-[10px] uppercase tracking-wider">Deal</th>
+            <th class="text-left px-4 py-3.5 font-bold text-slate-500 text-[10px] uppercase tracking-wider">Result</th>
+            <th class="text-left px-4 py-3.5 font-bold text-slate-500 text-[10px] uppercase tracking-wider">Type</th>
+            <th class="text-left px-4 py-3.5 font-bold text-slate-500 text-[10px] uppercase tracking-wider">Value</th>
+            <th class="text-left px-4 py-3.5 font-bold text-slate-500 text-[10px] uppercase tracking-wider">Property</th>
+            <th class="text-left px-4 py-3.5 font-bold text-slate-500 text-[10px] uppercase tracking-wider">Company</th>
+            <th class="text-left px-4 py-3.5 font-bold text-slate-500 text-[10px] uppercase tracking-wider">Closed</th>
+            <th class="px-4 py-3.5"></th>
+          </tr>
+        </thead>
+        <tbody>
+          ${closed.length ? closed.map(d => `
+            <tr class="border-b border-slate-100 last:border-0 hover:bg-amber-50/40 transition">
+              <td class="px-4 py-3.5 font-medium text-slate-800">${escapeHtml(d.name)}</td>
+              <td class="px-4 py-3.5">${badge(d.stage, STAGE_COLORS)}</td>
+              <td class="px-4 py-3.5">${badge(d.deal_type, DEAL_TYPE_COLORS)}</td>
+              <td class="px-4 py-3.5 text-slate-700">${fmtMoney(d.deal_value)}</td>
+              <td class="px-4 py-3.5 text-slate-600">${lookup("properties", d.property_id)}</td>
+              <td class="px-4 py-3.5 text-slate-600">${lookup("companies", d.company_id)}</td>
+              <td class="px-4 py-3.5 text-slate-600">${d.actual_close_date || "—"}</td>
+              <td class="px-4 py-3.5 text-right whitespace-nowrap">
+                <button onclick="openModal('deals','${d.id}')" class="text-amber-600 hover:underline text-xs font-semibold">Edit</button>
+              </td>
+            </tr>`).join("") : `<tr><td colspan="8" class="px-4 py-16 text-center text-slate-400">
+              <div class="flex flex-col items-center gap-2">
+                <div class="w-11 h-11 rounded-full bg-slate-100 flex items-center justify-center text-slate-400">${iconSvg("closed", "w-5 h-5")}</div>
+                <div class="text-sm">No closed deals yet.</div>
+              </div>
+            </td></tr>`}
+        </tbody>
+      </table>
+    </div>
+  `;
 }
 
 /* ============================================================
